@@ -1,0 +1,382 @@
+"use strict";
+/* ===== 상태 저장 ===== */
+const KEY = "jk_v1";
+const INTERVALS = [0, 1, 3, 7, 14, 30, 60];   // 박스별 복습 간격(일)
+const MASTER_BOX = 4;
+const SESSION_MAX = 20;
+const $ = s => document.querySelector(s);
+
+function ymd(d = new Date()){
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function addDays(s, n){ const [y, m, d] = s.split("-").map(Number); return ymd(new Date(y, m - 1, d + n)); }
+function defaults(){
+  return { items:{}, days:{}, newToday:{ date:"", count:0 }, numStats:{},
+    settings:{ newPerDay:5, hira:true, kata:true, sound:true, remind:"21:00", remindOn:"pm" } };
+}
+function load(){
+  try {
+    const o = JSON.parse(localStorage.getItem(KEY)) || {};
+    const d = defaults();
+    return Object.assign(d, o, { settings: Object.assign(d.settings, o.settings || {}) });
+  } catch (e) { return defaults(); }
+}
+let S = load();
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+const enabled = it => S.settings[it.script];
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--){ const j = rnd(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function record(ok){
+  const t = ymd(); const d = S.days[t] || (S.days[t] = { a:0, c:0 });
+  d.a++; if (ok) d.c++;
+}
+function streak(){
+  let t = ymd(); let n = 0;
+  if (!(S.days[t] && S.days[t].a >= 10)) t = addDays(t, -1);
+  while (S.days[t] && S.days[t].a >= 10){ n++; t = addDays(t, -1); }
+  return n;
+}
+const todayCount = () => (S.days[ymd()] || { a:0 }).a;
+
+/* ===== 소리 ===== */
+let voices = [];
+try { speechSynthesis.onvoiceschanged = () => { voices = speechSynthesis.getVoices(); }; voices = speechSynthesis.getVoices(); } catch (e) {}
+function speak(t, force){
+  if (!force && !S.settings.sound) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(t); u.lang = "ja-JP"; u.rate = 0.85;
+    const v = voices.find(v => v.lang.replace("_", "-").toLowerCase().startsWith("ja"));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+let actx;
+function beep(ok){
+  if (!S.settings.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = ok ? 880 : 220; o.type = "sine"; g.gain.value = 0.08;
+    o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + (ok ? 0.12 : 0.25));
+  } catch (e) {}
+}
+
+/* ===== 화면 전환 ===== */
+let tab = "home";
+function go(t){ tab = t; sess = null; numSess = null; render(); window.scrollTo(0, 0); }
+function render(){
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+  const v = $("#view");
+  ({ home:viewHome, chart:viewChart, write:viewWrite, num:viewNum, set:viewSet })[tab](v);
+}
+
+/* ===== 홈 ===== */
+function dueIds(){
+  const t = ymd();
+  return Object.keys(S.items).filter(id => ITEM_BY_ID[id] && enabled(ITEM_BY_ID[id]) && S.items[id].due <= t)
+    .sort((a, b) => S.items[a].due.localeCompare(S.items[b].due));
+}
+function newCandidates(){
+  const used = S.newToday.date === ymd() ? S.newToday.count : 0;
+  const n = Math.max(0, S.settings.newPerDay - used);
+  return ITEMS.filter(it => !it.nosrs && enabled(it) && !S.items[it.id]).slice(0, n);
+}
+function badges(){
+  const mastered = g => ITEMS.filter(i => i.group === g && !i.nosrs).every(i => S.items[i.id] && S.items[i.id].box >= MASTER_BOX);
+  const st = streak();
+  const numAns = Object.values(S.numStats).reduce((a, x) => a + x.a, 0);
+  return [
+    ["🔥", "3일 연속", st >= 3], ["🌟", "7일 연속", st >= 7], ["👑", "30일 연속", st >= 30],
+    ["あ", "히라가나 기본 마스터", mastered("hb")], ["ア", "가타카나 기본 마스터", mastered("kb")],
+    ["゛", "탁음 마스터", mastered("hd") && mastered("kd")], ["ゃ", "요음 마스터", mastered("hy") && mastered("ky")],
+    ["💴", "숫자 100문제", numAns >= 100],
+  ];
+}
+function viewHome(v){
+  const due = dueIds().length, nw = newCandidates().length, st = streak(), tc = todayCount();
+  const bars = GROUPS.filter(g => S.settings[g.script]).map(g => {
+    const its = ITEMS.filter(i => i.group === g.key && !i.nosrs);
+    const learned = its.filter(i => S.items[i.id]).length;
+    const mast = its.filter(i => S.items[i.id] && S.items[i.id].box >= MASTER_BOX).length;
+    return `<div class="bar"><div class="bl"><span>${g.name}</span><span>${mast}/${its.length} 마스터 · ${learned} 학습</span></div>
+      <div class="track"><i class="l" style="width:${learned / its.length * 100}%"></i><i class="m" style="width:${mast / its.length * 100}%"></i></div></div>`;
+  }).join("");
+  const weak = Object.keys(S.items).filter(id => S.items[id].w > 0 && ITEM_BY_ID[id])
+    .sort((a, b) => S.items[b].w - S.items[a].w).slice(0, 6)
+    .map(id => `<span class="chip" onclick="speak('${ITEM_BY_ID[id].ch}',true)">${ITEM_BY_ID[id].ch} <small>${ITEM_BY_ID[id].ro} ×${S.items[id].w}</small></span>`).join("");
+  v.innerHTML = `
+  <div class="card hero">
+    <div class="row"><div><div class="k">연속 학습</div><div class="n">🔥 ${st}일</div></div>
+      <div><div class="k">오늘 푼 문제</div><div class="n">${tc}<small>/10</small></div></div></div>
+    <div class="k" style="margin-top:8px">하루 10문제 이상 풀면 연속 학습일로 인정돼요.</div>
+  </div>
+  <div class="card">
+    <h2>오늘의 학습</h2>
+    <p>복습 <b>${due}</b>개 · 새 글자 <b>${nw}</b>개</p>
+    <button class="btn big" onclick="startSession()">${due + nw ? "학습 시작" : "오늘 할 일 완료 🎉"}</button>
+    <p class="k">끝났어도 '숫자' 탭에서 더 연습할 수 있어요.</p>
+  </div>
+  <div class="card"><h2>진행 상황</h2>${bars || "<p>설정에서 히라가나/가타카나를 켜 주세요.</p>"}</div>
+  ${weak ? `<div class="card"><h2>자주 틀리는 글자</h2><div class="chips">${weak}</div></div>` : ""}
+  <div class="card"><h2>배지</h2><div class="badges">${badges().map(b => `<div class="bd ${b[2] ? "on" : ""}"><span>${b[0]}</span><small>${b[1]}</small></div>`).join("")}</div></div>`;
+}
+
+/* ===== SRS 세션 ===== */
+let sess = null;
+function startSession(){
+  const news = newCandidates();
+  const due = shuffle(dueIds().slice(0, SESSION_MAX));
+  const queue = news.map(i => i.id).concat(due.filter(id => !news.find(n => n.id === id)));
+  if (!queue.length){ toast("오늘 할 학습이 없어요!"); return; }
+  sess = { queue, total: queue.length, done: 0, ok: 0, first: {}, newSet: new Set(news.map(n => n.id)), intro: new Set(), newDone: 0 };
+  nextQ();
+}
+function toast(t){ const e = $("#toast"); e.textContent = t; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 1800); }
+function nextQ(){
+  const v = $("#view");
+  if (!sess.queue.length) return finishSession(v);
+  const id = sess.queue[0], it = ITEM_BY_ID[id];
+  if (sess.newSet.has(id) && !sess.intro.has(id)){
+    v.innerHTML = `<div class="card center"><div class="k">새 글자 ${sess.done + 1}/${sess.total}</div>
+      <div class="giant">${it.ch}</div><div class="rom">${it.ro}</div><div class="kor">한글 발음: ${it.ko}</div>
+      <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊 듣기</button>
+      <button class="btn big" onclick="introDone('${id}')">외웠어요 → 문제 풀기</button>
+      <button class="btn link" onclick="go('write')">✍️ 써 보러 가기</button></div>`;
+    speak(it.ch);
+    return;
+  }
+  const first = sess.intro.has(id) && sess.first[id] === undefined;
+  const mode = first ? "c2r" : ["c2r", "r2c", "listen"][rnd(0, 2)];
+  const opts = makeOptions(it, mode);
+  sess.cur = { id, mode, opts, answered: false };
+  const head = mode === "c2r" ? `<div class="giant">${it.ch}</div><div class="k">이 글자의 소리는?</div>`
+    : mode === "r2c" ? `<div class="rom big2">${it.ro}</div><div class="kor">${it.ko}</div><div class="k">알맞은 글자를 고르세요</div>`
+    : `<button class="speaker" onclick="speak('${it.ch}',true)">🔊</button><div class="k">들리는 글자를 고르세요</div>`;
+  v.innerHTML = `<div class="card center"><div class="prog"><i style="width:${sess.done / sess.total * 100}%"></i></div>
+    <div class="k">${sess.done}/${sess.total}</div>${head}
+    <div class="opts">${opts.map((o, i) => `<button class="opt ${mode === "c2r" ? "" : "ch"}" onclick="answer(${i})">${o.label}${o.sub ? `<small>${o.sub}</small>` : ""}</button>`).join("")}</div>
+    <div id="fb"></div></div>`;
+  if (mode === "listen") speak(it.ch);
+}
+function introDone(id){
+  sess.intro.add(id);
+  const t = ymd();
+  S.items[id] = { box:0, due:t, c:0, w:0 };
+  if (S.newToday.date !== t) S.newToday = { date:t, count:0 };
+  S.newToday.count++; sess.newDone++; save();
+  nextQ();
+}
+function makeOptions(it, mode){
+  const kind = it.group[1];
+  let pool = ITEMS.filter(x => !x.nosrs && x.script === it.script && x.group[1] === kind && x.ro !== it.ro);
+  const picked = []; const seen = new Set([it.ro]);
+  for (const x of shuffle(pool)){ if (!seen.has(x.ro)){ seen.add(x.ro); picked.push(x); } if (picked.length === 3) break; }
+  const all = shuffle([it, ...picked]);
+  return all.map(x => mode === "c2r" ? { label:x.ro, sub:x.ko, ok:x === it } : { label:x.ch, sub:"", ok:x === it });
+}
+function answer(i){
+  const c = sess.cur; if (c.answered) return; c.answered = true;
+  const it = ITEM_BY_ID[c.id], st = S.items[c.id], ok = c.opts[i].ok;
+  document.querySelectorAll(".opt").forEach((b, k) => { b.disabled = true; if (c.opts[k].ok) b.classList.add("good"); else if (k === i) b.classList.add("bad"); });
+  record(ok); beep(ok);
+  sess.queue.shift();
+  if (ok){
+    st.c++; sess.ok++;
+    if (sess.first[c.id] === undefined){ sess.first[c.id] = true; st.box = Math.min(6, st.box + 1); st.due = addDays(ymd(), INTERVALS[st.box]); }
+    sess.done++;
+    save(); speak(it.ch);
+    setTimeout(nextQ, 700);
+  } else {
+    st.w = (st.w || 0) + 1;
+    if (sess.first[c.id] === undefined){ sess.first[c.id] = false; st.box = 0; st.due = ymd(); }
+    sess.queue.splice(Math.min(3, sess.queue.length), 0, c.id);
+    save();
+    $("#fb").innerHTML = `<div class="wrong">정답: <b>${it.ch}</b> = ${it.ro} (${it.ko})</div><button class="btn" onclick="speak('${it.ch}',true)">🔊</button> <button class="btn big" onclick="nextQ()">다음</button>`;
+    speak(it.ch);
+  }
+}
+function finishSession(v){
+  const total = Object.keys(sess.first).length;
+  const firstOk = Object.values(sess.first).filter(x => x).length;
+  v.innerHTML = `<div class="card center"><div class="giant">🎉</div><h2>오늘 학습 끝!</h2>
+    <p>첫 시도 정답 <b>${firstOk}/${total}</b> · 새 글자 ${sess.newDone}개</p>
+    <p>🔥 연속 ${streak()}일 ${todayCount() < 10 ? "<br><small>(10문제를 채우면 연속 기록이 올라가요 — 숫자 탭에서 더 풀어 보세요)</small>" : ""}</p>
+    <button class="btn big" onclick="go('home')">홈으로</button>
+    <button class="btn ghost" onclick="go('num')">숫자 연습하기</button></div>`;
+  sess = null;
+}
+
+/* ===== 글자표 ===== */
+let chartGroup = "hb";
+function viewChart(v){
+  const g = GROUPS.find(x => x.key === chartGroup);
+  const its = ITEMS.filter(i => i.group === chartGroup);
+  const cols = chartGroup[1] === "y" ? 3 : 5;
+  const cells = its.map(i => {
+    const st = S.items[i.id]; const cls = st ? (st.box >= MASTER_BOX ? "m" : "l") : "";
+    return `<button class="cell ${cls}" onclick="speak('${i.ch}',true)"><b>${i.ch}</b><small>${i.ro}</small><small>${i.ko}</small></button>`;
+  }).join("");
+  v.innerHTML = `<div class="card"><div class="tabs">${GROUPS.map(x => `<button class="${x.key === chartGroup ? "on" : ""}" onclick="chartGroup='${x.key}';render()">${x.name.replace("히라가나", "히라").replace("가타카나", "가타")}</button>`).join("")}</div>
+    <p class="k">글자를 누르면 소리가 나요. 초록=마스터, 파랑=학습 중.</p>
+    <div class="grid" style="grid-template-columns:repeat(${cols},1fr)">${cells}</div>
+    ${chartGroup[1] === "d" ? "<p class='k'>ぢ/づ는 じ/ず와 발음이 같고 거의 쓰지 않아 퀴즈에서 제외돼요.</p>" : ""}
+    ${chartGroup[1] === "y" ? "<p class='k'>요음: き+ゃ처럼 작은 ゃゅょ를 붙여 한 소리로 읽어요.</p>" : ""}</div>`;
+}
+
+/* ===== 쓰기 연습 ===== */
+let W = { pool:"all", mode:"trace", it:null, strokes:[], reveal:false };
+function writePool(){
+  if (W.pool === "learned") { const l = ITEMS.filter(i => S.items[i.id]); if (l.length) return l; }
+  if (W.pool === "all") return ITEMS.filter(i => !i.nosrs);
+  return ITEMS.filter(i => i.group === W.pool);
+}
+function writeNext(){ const p = writePool(); W.it = p[rnd(0, p.length - 1)]; W.strokes = []; W.reveal = false; if (tab === "write") viewWrite($("#view")); }
+function viewWrite(v){
+  if (!W.it) W.it = writePool()[0];
+  const it = W.it;
+  v.innerHTML = `<div class="card center">
+    <select onchange="W.pool=this.value;writeNext()">
+      <option value="all" ${W.pool === "all" ? "selected" : ""}>전체</option>
+      <option value="learned" ${W.pool === "learned" ? "selected" : ""}>학습한 글자</option>
+      ${GROUPS.map(g => `<option value="${g.key}" ${W.pool === g.key ? "selected" : ""}>${g.name}</option>`).join("")}
+    </select>
+    <div class="tabs"><button class="${W.mode === "trace" ? "on" : ""}" onclick="W.mode='trace';W.strokes=[];W.reveal=false;viewWrite($('#view'))">따라 쓰기</button>
+    <button class="${W.mode === "memory" ? "on" : ""}" onclick="W.mode='memory';W.strokes=[];W.reveal=false;viewWrite($('#view'))">외워서 쓰기</button></div>
+    <div class="rom">${it.ro} <small>${it.ko}</small></div>
+    <canvas id="cv" width="320" height="320"></canvas>
+    <div class="row2"><button class="btn ghost" onclick="W.strokes=[];drawCv()">지우기</button>
+    <button class="btn ghost" onclick="W.reveal=!W.reveal;drawCv()">정답 ${W.reveal ? "숨기기" : "보기"}</button>
+    <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊</button>
+    <button class="btn" onclick="writeNext()">다음 글자</button></div>
+    <p class="k">손가락이나 마우스로 써 보세요. 획순은 ${W.mode === "trace" ? "연한 글자를 따라" : "기억을 더듬어"} 연습하세요.</p></div>`;
+  setupCanvas(); drawCv();
+}
+function drawCv(){
+  const cv = $("#cv"); if (!cv) return; const c = cv.getContext("2d");
+  c.clearRect(0, 0, 320, 320);
+  c.strokeStyle = getComputedStyle(document.body).getPropertyValue("--line"); c.lineWidth = 1; c.setLineDash([4, 4]);
+  c.strokeRect(0, 0, 320, 320); c.beginPath(); c.moveTo(160, 0); c.lineTo(160, 320); c.moveTo(0, 160); c.lineTo(320, 160); c.stroke(); c.setLineDash([]);
+  const font = size => `${size}px "Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif`;
+  const guide = (col) => { c.fillStyle = col; c.textAlign = "center"; c.textBaseline = "middle"; c.font = font(W.it.ch.length > 1 ? 150 : 230); c.fillText(W.it.ch, 160, 170); };
+  if (W.mode === "trace" || W.reveal) guide(W.reveal && W.mode === "memory" ? "rgba(230,70,70,.25)" : "rgba(128,128,128,.25)");
+  c.strokeStyle = getComputedStyle(document.body).getPropertyValue("--ink"); c.lineWidth = 9; c.lineCap = "round"; c.lineJoin = "round";
+  W.strokes.forEach(s => { c.beginPath(); s.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); if (s.length === 1) c.lineTo(s[0][0] + .1, s[0][1]); c.stroke(); });
+}
+function setupCanvas(){
+  const cv = $("#cv"); let cur = null;
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * 320 / r.width, (e.clientY - r.top) * 320 / r.height]; };
+  cv.addEventListener("pointerdown", e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); cur = [pos(e)]; W.strokes.push(cur); drawCv(); });
+  cv.addEventListener("pointermove", e => { if (!cur) return; cur.push(pos(e)); drawCv(); });
+  const end = () => { cur = null; };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+}
+
+/* ===== 숫자 ===== */
+let numCat = "num", numSess = null;
+function viewNum(v){
+  if (numSess) return numQ(v);
+  const ns = S.numStats[numCat] || { a:0, c:0 };
+  v.innerHTML = `<div class="card"><h2>숫자·날짜·시간 읽기</h2>
+    <div class="tabs wrap">${Object.entries(NUM_CATS).map(([k, c]) => `<button class="${k === numCat ? "on" : ""}" onclick="numCat='${k}';render()">${c.name}</button>`).join("")}</div>
+    <p class="k">${NUM_CATS[numCat].name}: 지금까지 ${ns.a}문제 중 ${ns.c}문제 정답</p>
+    <button class="btn big" onclick="startNum()">10문제 시작</button></div>
+    <div class="card"><h2>읽기 참고표</h2>${numRef()}</div>`;
+}
+function numRef(){
+  const r = n => `${n} ${kanjiNumber(n)} ${readNumber(n)}`;
+  return `<table class="ref">
+  <tr><th>1~10</th><td>${[1,2,3,4,5,6,7,8,9,10].map(n => DIG[n % 10] === "れい" ? "じゅう" : DIG[n]).join(" · ")}</td></tr>
+  <tr><th>0</th><td>れい / ぜろ</td></tr>
+  <tr><th>4·7·9</th><td>よん(し) · なな(しち) · きゅう(く)</td></tr>
+  <tr><th>10단위</th><td>じゅう, にじゅう, さんじゅう, よんじゅう …</td></tr>
+  <tr><th>100</th><td>ひゃく, にひゃく, <b>さんびゃく</b>, よんひゃく, ごひゃく, <b>ろっぴゃく</b>, ななひゃく, <b>はっぴゃく</b>, きゅうひゃく</td></tr>
+  <tr><th>1000</th><td>せん, にせん, <b>さんぜん</b>, よんせん, … <b>はっせん</b></td></tr>
+  <tr><th>10000</th><td>いちまん, にまん …<br><small>(万 앞의 1은 생략하지 않아요)</small></td></tr>
+  <tr><th>월</th><td>4월 しがつ · 7월 しちがつ · 9월 くがつ</td></tr>
+  <tr><th>일</th><td>1일 ついたち, 2 ふつか, 3 みっか, 4 よっか, 5 いつか, 6 むいか, 7 なのか, 8 ようか, 9 ここのか, 10 とおか, 14 じゅうよっか, 20 はつか, 24 にじゅうよっか</td></tr>
+  <tr><th>시</th><td>4시 よじ · 7시 しちじ · 9시 くじ</td></tr>
+  <tr><th>분</th><td>いっぷん, にふん, さんぷん, よんぷん, ごふん, ろっぷん, ななふん, はっぷん, きゅうふん, じゅっぷん</td></tr>
+  <tr><th>엔</th><td>4엔 よえん, 그 외는 숫자+えん</td></tr></table>`;
+}
+function startNum(){ numSess = { n:0, total:10, ok:0 }; numNext(); }
+function numNext(){
+  const cat = NUM_CATS[numCat]; const q = cat.gen();
+  const set = new Set([q.r]); const ds = []; let guard = 0;
+  while (ds.length < 3 && guard++ < 200){ const d = cat.gen(); if (!set.has(d.r)){ set.add(d.r); ds.push(d.r); } }
+  numSess.cur = { q, opts: shuffle([q.r, ...ds]), done:false };
+  viewNum($("#view"));
+}
+function numQ(v){
+  const c = numSess.cur;
+  v.innerHTML = `<div class="card center"><div class="prog"><i style="width:${numSess.n / numSess.total * 100}%"></i></div>
+    <div class="k">${numSess.n + 1}/${numSess.total} · ${NUM_CATS[numCat].name}</div>
+    <div class="giant s">${c.q.q}</div>${c.q.sub ? `<div class="k">${c.q.sub}</div>` : ""}
+    <div class="opts one">${c.opts.map((o, i) => `<button class="opt ch" onclick="numAnswer(${i})">${o}</button>`).join("")}</div>
+    <div id="fb"></div></div>`;
+}
+function numAnswer(i){
+  const c = numSess.cur; if (c.done) return; c.done = true;
+  const ok = c.opts[i] === c.q.r;
+  document.querySelectorAll(".opt").forEach((b, k) => { b.disabled = true; if (c.opts[k] === c.q.r) b.classList.add("good"); else if (k === i) b.classList.add("bad"); });
+  const ns = S.numStats[numCat] || (S.numStats[numCat] = { a:0, c:0 });
+  ns.a++; if (ok){ ns.c++; numSess.ok++; } record(ok); save(); beep(ok); speak(c.q.r);
+  numSess.n++;
+  const last = numSess.n >= numSess.total;
+  $("#fb").innerHTML = `${ok ? "" : `<div class="wrong">정답: <b>${c.q.r}</b></div>`}
+    <button class="btn" onclick="speak('${c.q.r}',true)">🔊</button>
+    <button class="btn big" onclick="${last ? "numDone()" : "numNext()"}">${last ? "결과 보기" : "다음"}</button>`;
+}
+function numDone(){
+  const ok = numSess.ok; numSess = null;
+  $("#view").innerHTML = `<div class="card center"><div class="giant">${ok >= 8 ? "🎉" : "💪"}</div><h2>${ok}/10 정답</h2>
+    <button class="btn big" onclick="startNum()">한 번 더</button><button class="btn ghost" onclick="go('home')">홈으로</button></div>`;
+}
+
+/* ===== 설정 ===== */
+function viewSet(v){
+  const s = S.settings;
+  v.innerHTML = `<div class="card"><h2>학습 설정</h2>
+    <label>하루 새 글자 수 <select onchange="S.settings.newPerDay=+this.value;save()">${[3, 5, 8, 10, 15].map(n => `<option ${s.newPerDay === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <label><input type="checkbox" ${s.hira ? "checked" : ""} onchange="S.settings.hira=this.checked;save()"> 히라가나 학습</label>
+    <label><input type="checkbox" ${s.kata ? "checked" : ""} onchange="S.settings.kata=this.checked;save()"> 가타카나 학습</label>
+    <label><input type="checkbox" ${s.sound ? "checked" : ""} onchange="S.settings.sound=this.checked;save()"> 소리(발음·효과음)</label></div>
+  <div class="card"><h2>매일 복습 알림</h2>
+    <p class="k">캘린더에 반복 알림을 추가해요. 알림을 열면 앱 링크로 바로 이동합니다.</p>
+    <label>시간 <input type="time" value="${s.remind}" onchange="S.settings.remind=this.value;save()"></label>
+    <button class="btn big" onclick="makeIcs()">📅 매일 알림 추가 (.ics)</button>
+    <p class="k">추천: 저녁 9시 (자기 전 복습). 아침 알림도 원하면 시간을 바꿔서 한 번 더 추가하세요.<br>
+    아이폰: 파일을 열고 '모두 추가'를 누르면 캘린더에 들어가요.</p></div>
+  <div class="card"><h2>아이폰에 앱으로 설치</h2>
+    <p>Safari로 이 페이지를 열고 <b>공유 버튼 → 홈 화면에 추가</b>를 누르세요. 설치 후에는 오프라인에서도 돼요.</p></div>
+  <div class="card"><h2>백업</h2>
+    <p class="k">학습 기록은 이 기기에만 저장돼요. 가끔 백업해 두세요.</p>
+    <button class="btn ghost" onclick="exportData()">내보내기</button>
+    <label class="btn ghost file">가져오기<input type="file" accept=".json" hidden onchange="importData(this.files[0])"></label>
+    <button class="btn link danger" onclick="if(confirm('모든 학습 기록을 지울까요?')){S=defaults();save();go('home')}">기록 초기화</button></div>`;
+}
+function dl(name, type, text){
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function makeIcs(){
+  const [h, m] = S.settings.remind.split(":");
+  const now = new Date(); const ds = ymd(now).replaceAll("-", "");
+  const url = location.href.split("#")[0].split("?")[0];
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//nihongo-kana//KO", "CALSCALE:GREGORIAN", "BEGIN:VEVENT",
+    `UID:kana-${h}${m}@nihongo-kana`, `DTSTAMP:${ds}T000000Z`, `DTSTART:${ds}T${h}${m}00`, `DTEND:${ds}T${h}${m}00`,
+    "RRULE:FREQ=DAILY", "SUMMARY:일본어 복습 시간", `DESCRIPTION:오늘의 히라가나/가타카나 복습! ${url}`, `URL:${url}`,
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:일본어 복습 시간", "TRIGGER:PT0S", "END:VALARM", "END:VEVENT", "END:VCALENDAR"];
+  dl(`일본어복습-${h}${m}.ics`, "text/calendar", L.join("\r\n"));
+}
+function exportData(){ dl(`nihongo-backup-${ymd()}.json`, "application/json", JSON.stringify(S)); }
+function importData(f){
+  if (!f) return; const r = new FileReader();
+  r.onload = () => { try { const o = JSON.parse(r.result); if (!o.items) throw 0; S = Object.assign(defaults(), o); save(); toast("가져왔어요"); go("home"); } catch (e) { toast("올바른 백업 파일이 아니에요"); } };
+  r.readAsText(f);
+}
+
+/* ===== 시작 ===== */
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.t));
+render();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
