@@ -71,6 +71,26 @@ function render(){
   ({ home:viewHome, chart:viewChart, write:viewWrite, num:viewNum, set:viewSet })[tab](v);
 }
 
+/* ===== 획순 애니메이션 (KanjiVG) ===== */
+function strokeSvg(ch){
+  const parts = [...ch]; let t = 0;
+  let s = `<svg class="stk" viewBox="0 0 ${109 * parts.length} 109" xmlns="http://www.w3.org/2000/svg">`;
+  parts.forEach((c, ci) => {
+    const ds = (typeof STROKES !== "undefined" && STROKES[c]) || [];
+    s += `<g transform="translate(${ci * 109},0)">` + ds.map(d => `<path d="${d}" class="gh"/>`).join("");
+    ds.forEach((d, i) => {
+      const m = d.match(/M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)/);
+      const delay = (t * 0.9).toFixed(2) + "s";
+      s += `<path d="${d}" pathLength="1" class="sp" style="animation-delay:${delay}"/>`;
+      if (m) s += `<circle cx="${m[1]}" cy="${m[2]}" r="5.5" class="sn" style="animation-delay:${delay}"/><text x="${m[1]}" y="${+m[2] + 2.6}" class="st" style="animation-delay:${delay}">${i + 1}</text>`;
+      t++;
+    });
+    s += "</g>";
+  });
+  return s + "</svg>";
+}
+const strokeBox = ch => `<div class="stkbox" onclick="this.innerHTML=strokeSvg('${ch}')">${strokeSvg(ch)}</div><div class="k">획순 · 탭하면 다시 재생</div>`;
+
 /* ===== 홈 ===== */
 function dueIds(){
   const t = ymd();
@@ -140,6 +160,7 @@ function nextQ(){
   if (sess.newSet.has(id) && !sess.intro.has(id)){
     v.innerHTML = `<div class="card center"><div class="k">새 글자 ${sess.done + 1}/${sess.total}</div>
       <div class="giant">${it.ch}</div><div class="rom">${it.ro}</div><div class="kor">한글 발음: ${it.ko}</div>
+      ${strokeBox(it.ch)}
       <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊 듣기</button>
       <button class="btn big" onclick="introDone('${id}')">외웠어요 → 문제 풀기</button>
       <button class="btn link" onclick="go('write')">✍️ 써 보러 가기</button></div>`;
@@ -208,30 +229,32 @@ function finishSession(v){
 }
 
 /* ===== 글자표 ===== */
-let chartGroup = "hb";
+let chartGroup = "hb", chartSel = null;
+function selCell(id){ chartSel = id; speak(ITEM_BY_ID[id].ch, true); viewChart($("#view")); }
 function viewChart(v){
   const g = GROUPS.find(x => x.key === chartGroup);
   const its = ITEMS.filter(i => i.group === chartGroup);
   const cols = chartGroup[1] === "y" ? 3 : 5;
   const cells = its.map(i => {
     const st = S.items[i.id]; const cls = st ? (st.box >= MASTER_BOX ? "m" : "l") : "";
-    return `<button class="cell ${cls}" onclick="speak('${i.ch}',true)"><b>${i.ch}</b><small>${i.ro}</small><small>${i.ko}</small></button>`;
+    return `<button class="cell ${cls}" onclick="selCell('${i.id}')"><b>${i.ch}</b><small>${i.ro}</small><small>${i.ko}</small></button>`;
   }).join("");
   v.innerHTML = `<div class="card"><div class="tabs">${GROUPS.map(x => `<button class="${x.key === chartGroup ? "on" : ""}" onclick="chartGroup='${x.key}';render()">${x.name.replace("히라가나", "히라").replace("가타카나", "가타")}</button>`).join("")}</div>
-    <p class="k">글자를 누르면 소리가 나요. 초록=마스터, 파랑=학습 중.</p>
+    ${chartSel && ITEM_BY_ID[chartSel] && ITEM_BY_ID[chartSel].group === chartGroup ? `<div class="center sel"><div class="rom">${ITEM_BY_ID[chartSel].ch} <small>${ITEM_BY_ID[chartSel].ro} · ${ITEM_BY_ID[chartSel].ko}</small></div>${strokeBox(ITEM_BY_ID[chartSel].ch)}</div>` : ""}
+    <p class="k">글자를 누르면 소리와 획순이 나와요. 초록=마스터, 파랑=학습 중.</p>
     <div class="grid" style="grid-template-columns:repeat(${cols},1fr)">${cells}</div>
     ${chartGroup[1] === "d" ? "<p class='k'>ぢ/づ는 じ/ず와 발음이 같고 거의 쓰지 않아 퀴즈에서 제외돼요.</p>" : ""}
     ${chartGroup[1] === "y" ? "<p class='k'>요음: き+ゃ처럼 작은 ゃゅょ를 붙여 한 소리로 읽어요.</p>" : ""}</div>`;
 }
 
 /* ===== 쓰기 연습 ===== */
-let W = { pool:"all", mode:"trace", it:null, strokes:[], reveal:false };
+let W = { pool:"all", mode:"trace", it:null, strokes:[], reveal:false, order:false };
 function writePool(){
   if (W.pool === "learned") { const l = ITEMS.filter(i => S.items[i.id]); if (l.length) return l; }
   if (W.pool === "all") return ITEMS.filter(i => !i.nosrs);
   return ITEMS.filter(i => i.group === W.pool);
 }
-function writeNext(){ const p = writePool(); W.it = p[rnd(0, p.length - 1)]; W.strokes = []; W.reveal = false; if (tab === "write") viewWrite($("#view")); }
+function writeNext(){ const p = writePool(); W.it = p[rnd(0, p.length - 1)]; W.strokes = []; W.reveal = false; W.order = false; if (tab === "write") viewWrite($("#view")); }
 function viewWrite(v){
   if (!W.it) W.it = writePool()[0];
   const it = W.it;
@@ -247,9 +270,11 @@ function viewWrite(v){
     <canvas id="cv" width="320" height="320"></canvas>
     <div class="row2"><button class="btn ghost" onclick="W.strokes=[];drawCv()">지우기</button>
     <button class="btn ghost" onclick="W.reveal=!W.reveal;drawCv()">정답 ${W.reveal ? "숨기기" : "보기"}</button>
+    <button class="btn ghost" onclick="W.order=!W.order;viewWrite($('#view'))">획순 ${W.order ? "숨기기" : "보기"}</button>
     <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊</button>
     <button class="btn" onclick="writeNext()">다음 글자</button></div>
-    <p class="k">손가락이나 마우스로 써 보세요. 획순은 ${W.mode === "trace" ? "연한 글자를 따라" : "기억을 더듬어"} 연습하세요.</p></div>`;
+    ${W.order ? strokeBox(it.ch) : ""}
+    <p class="k">손가락이나 마우스로 써 보세요. 막히면 '획순 보기'를 눌러 보세요.</p></div>`;
   setupCanvas(); drawCv();
 }
 function drawCv(){
@@ -349,6 +374,7 @@ function viewSet(v){
     아이폰: 파일을 열고 '모두 추가'를 누르면 캘린더에 들어가요.</p></div>
   <div class="card"><h2>아이폰에 앱으로 설치</h2>
     <p>Safari로 이 페이지를 열고 <b>공유 버튼 → 홈 화면에 추가</b>를 누르세요. 설치 후에는 오프라인에서도 돼요.</p></div>
+  <div class="card"><h2>정보</h2><p class="k">획순 데이터: <a href="http://kanjivg.tagaini.net">KanjiVG</a> © Ulrich Apel, CC BY-SA 3.0</p></div>
   <div class="card"><h2>백업</h2>
     <p class="k">학습 기록은 이 기기에만 저장돼요. 가끔 백업해 두세요.</p>
     <button class="btn ghost" onclick="exportData()">내보내기</button>

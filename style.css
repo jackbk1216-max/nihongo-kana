@@ -37,6 +37,15 @@ h2{margin:0 0 8px;font-size:18px}p{margin:6px 0}
 .cell{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 0;color:var(--ink);cursor:pointer}
 .cell b{display:block;font-size:26px;font-weight:600}.cell small{display:block;font-size:11px;color:var(--sub);line-height:1.2}
 .cell.l{background:var(--lv)}.cell.m{background:var(--mst)}
+.stkbox{width:100%;max-width:240px;margin:8px auto 0;cursor:pointer;background:var(--bg);border-radius:12px;padding:6px}
+.stkbox:has(svg[viewBox^="0 0 218"]){max-width:360px}
+.stk{width:100%;display:block}
+.stk .gh{fill:none;stroke:var(--line);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.stk .sp{fill:none;stroke:var(--ink);stroke-width:5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:draw .8s ease forwards}
+.stk .sn{fill:var(--pri);opacity:0;animation:pop .01s forwards}
+.stk .st{fill:#fff;font-size:7px;text-anchor:middle;opacity:0;animation:pop .01s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}@keyframes pop{to{opacity:1}}
+.sel{border-bottom:1px solid var(--line);margin-bottom:8px;padding-bottom:6px}
 canvas{width:100%;max-width:320px;aspect-ratio:1;touch-action:none;background:var(--card);border-radius:12px;margin:8px auto;display:block;border:1px solid var(--line)}
 .row2{display:flex;flex-wrap:wrap;justify-content:center}
 select,input[type=time]{font-size:16px;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin:4px}
