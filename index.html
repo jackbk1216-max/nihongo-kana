@@ -15,10 +15,11 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1>あいうえお <small>일본어 가나 · 숫자</small></h1></header>
-<main id="view"></main>
-<div id="toast"></div>
-<nav>
+<a class="skip" href="#view">본문으로 건너뛰기</a>
+<header><h1><span lang="ja">あいうえお</span> <small>일본어 가나 · 숫자</small></h1></header>
+<main id="view" tabindex="-1" aria-label="본문"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<nav aria-label="메인 메뉴">
   <button data-t="home"><span>🏠</span>오늘</button>
   <button data-t="chart"><span>あ</span>글자표</button>
   <button data-t="write"><span>✍️</span>쓰기</button>
