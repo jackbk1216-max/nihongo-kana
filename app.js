@@ -11,9 +11,9 @@ function ymd(d = new Date()){
 }
 function addDays(s, n){ const [y, m, d] = s.split("-").map(Number); return ymd(new Date(y, m - 1, d + n)); }
 function defaults(){
-  return { items:{}, days:{}, newToday:{ date:"", count:0 }, numStats:{},
+  return { items:{}, days:{}, newToday:{ date:"", count:0 }, numStats:{}, sess:null,
     settings:{ newPerDay:5, hira:true, kata:true, sound:true, remind:"21:00", remindOn:"pm",
-      theme:"auto", size:"normal", slowSpeech:false, slowStroke:false, motion:"on" } };
+      theme:"auto", size:"normal", slowSpeech:false, slowStroke:false, motion:"on", autoNext:true } };
 }
 function load(){
   try {
@@ -74,12 +74,19 @@ function beep(ok){
 
 /* ===== 화면 전환 ===== */
 let tab = "home";
-function go(t){ tab = t; sess = null; numSess = null; render(); window.scrollTo(0, 0); try { $("#view").focus({ preventScroll: true }); } catch (e) {} }
-function render(){
+function go(t){
+  if (sess) clearTimeout(sess.timer);      /* 자동 넘김 타이머가 다른 화면을 덮지 않도록 */
+  tab = t; numSess = null; render(); window.scrollTo(0, 0);
+  try { $("#view").focus({ preventScroll: true }); } catch (e) {}
+}
+function navUpdate(){
   document.querySelectorAll("nav button").forEach(b => {
     const on = b.dataset.t === tab; b.classList.toggle("on", on);
     if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
+}
+function render(){
+  navUpdate();
   const v = $("#view");
   ({ home:viewHome, chart:viewChart, write:viewWrite, num:viewNum, set:viewSet })[tab](v);
 }
@@ -149,8 +156,13 @@ function viewHome(v){
   </div>
   <div class="card">
     <h2>오늘의 학습</h2>
-    <p>복습 <b>${due}</b>개 · 새 글자 <b>${nw}</b>개</p>
-    <button class="btn big" onclick="startSession()">${due + nw ? "학습 시작" : "오늘 할 일 완료 🎉"}</button>
+    ${sess ? `<p>진행 중인 학습이 있어요. 남은 문제 <b>${sessLeft()}</b>개</p>
+      <button class="btn big" onclick="resumeSession()">▶ 이어서 하기</button>
+      <button class="btn link" onclick="restartSession()">처음부터 다시</button>`
+    : `<p>복습 <b>${due}</b>개 · 새 글자 <b>${nw}</b>개</p>
+      <p class="k">새 글자는 한 글자씩 소개하고, 연속 2번 맞히면 다음으로 넘어가요.</p>
+      <button class="btn big" onclick="startSession()">${due + nw ? "학습 시작" : "오늘 할 일 완료 🎉"}</button>
+      ${nw && due ? `<button class="btn ghost" onclick="startSession(false)">복습만 하기 (새 글자 건너뛰기)</button>` : ""}`}
     <p class="k">끝났어도 '숫자' 탭에서 더 연습할 수 있어요.</p>
   </div>
   <div class="card"><h2>진행 상황</h2>${bars || "<p>설정에서 히라가나/가타카나를 켜 주세요.</p>"}</div>
@@ -158,92 +170,170 @@ function viewHome(v){
   <div class="card"><h2>배지</h2><div class="badges">${badges().map(b => `<div class="bd ${b[2] ? "on" : ""}"><span>${b[0]}</span><small>${b[1]}</small></div>`).join("")}</div></div>`;
 }
 
-/* ===== SRS 세션 ===== */
+/* ===== SRS 세션 =====
+   흐름: [새 글자 하나씩: 소개 → 연속 2번 정답] → 새 글자 섞어서 복습 → 오늘의 복습 → 끝
+   · 한 글자를 확실히 익히기 전에는 다음 새 글자로 넘어가지 않아요.
+   · 나갔다가 와도 '이어서 하기'로 그 자리에서 계속할 수 있어요. */
 let sess = null;
-function startSession(){
-  const news = newCandidates();
-  const due = shuffle(dueIds().slice(0, SESSION_MAX));
-  const queue = news.map(i => i.id).concat(due.filter(id => !news.find(n => n.id === id)));
-  if (!queue.length){ toast("오늘 할 학습이 없어요!"); return; }
-  sess = { queue, total: queue.length, done: 0, ok: 0, first: {}, newSet: new Set(news.map(n => n.id)), intro: new Set(), newDone: 0 };
-  nextQ();
+const LEARN_GOAL = 2;   // 새 글자: 연속 정답 횟수
+function sessSave(){
+  S.sess = sess ? { date: ymd(), queue: sess.queue, learnQ: sess.learnQ, newIds: sess.newIds, mixed: !!sess.mixed,
+    total: sess.total, done: sess.done, ok: sess.ok, first: sess.first, intro: [...sess.intro],
+    newDone: sess.newDone, ls: sess.ls, lw: sess.lw } : null;
+  save();
 }
-function toast(t){ const e = $("#toast"); e.textContent = t; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 1800); }
+function sessLoad(){
+  const o = S.sess;
+  if (!o || o.date !== ymd() || !Array.isArray(o.queue) || !(o.queue.length || o.learnQ.length || (!o.mixed && o.newIds.length))){ S.sess = null; return; }
+  sess = Object.assign({}, o, { intro: new Set(o.intro) });
+}
+function sessLeft(){ return sess ? sess.learnQ.length + sess.queue.length + (sess.mixed ? 0 : sess.newIds.length) : 0; }
+function startSession(withNew = true){
+  const news = withNew ? newCandidates().map(i => i.id) : [];
+  const ns = new Set(news);
+  const due = shuffle(dueIds().filter(id => !ns.has(id)).slice(0, SESSION_MAX));
+  if (!news.length && !due.length){ toast("오늘 할 학습이 없어요!"); return; }
+  sess = { queue: due, learnQ: news.slice(), newIds: news, mixed: false, total: news.length * 2 + due.length,
+    done: 0, ok: 0, first: {}, intro: new Set(), newDone: 0, ls: {}, lw: {} };
+  sessSave(); resumeSession();
+}
+function restartSession(){
+  if (!confirm("진행 중인 학습을 버리고 처음부터 다시 시작할까요?")) return;
+  sess = null; sessSave(); startSession();
+}
+function resumeSession(){ if (!sess) return; tab = "home"; navUpdate(); nextQ(); window.scrollTo(0, 0); }
+function leaveSession(){ go("home"); }
+function toast(t){ const e = $("#toast"); e.textContent = t; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 2200); }
+
 function nextQ(){
+  if (!sess || tab !== "home") return;
+  clearTimeout(sess.timer);
   const v = $("#view");
-  if (!sess.queue.length) return finishSession(v);
-  const id = sess.queue[0], it = ITEM_BY_ID[id];
-  if (sess.newSet.has(id) && !sess.intro.has(id)){
-    v.innerHTML = `<div class="card center"><div class="k">새 글자 ${sess.done + 1}/${sess.total}</div>
-      <div class="giant" lang="ja">${it.ch}</div><div class="rom">${it.ro}</div><div class="kor">한글 발음: ${it.ko}</div>
-      ${strokeBox(it.ch)}
-      <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊 듣기</button>
-      <button class="btn big" onclick="introDone('${id}')">외웠어요 → 문제 풀기</button>
-      <button class="btn link" onclick="go('write')">✍️ 써 보러 가기</button></div>`;
-    speak(it.ch);
+  if (sess.learnQ.length){
+    const id = sess.learnQ[0], it = ITEM_BY_ID[id];
+    return sess.intro.has(id) ? showQ(v, it, true) : showIntro(v, it);
+  }
+  if (!sess.mixed && sess.newIds.length){
+    sess.mixed = true; sess.queue = shuffle(sess.newIds).concat(sess.queue); sessSave();
+    v.innerHTML = `<div class="card center"><div class="giant">🎯</div><h2>새 글자 익히기 끝!</h2>
+      <p>방금 배운 글자 ${sess.newIds.length}개를 섞어서 한 번 더 확인해요.</p>
+      <button class="btn big" id="nextBtn" onclick="nextQ()">확인 퀴즈 시작</button></div>`;
+    const nb = $("#nextBtn"); if (nb) nb.focus();
     return;
   }
-  const first = sess.intro.has(id) && sess.first[id] === undefined;
-  const mode = first ? "c2r" : ["c2r", "r2c", "listen"][rnd(0, 2)];
+  if (!sess.queue.length) return finishSession(v);
+  showQ(v, ITEM_BY_ID[sess.queue[0]], false);
+}
+function showIntro(v, it){
+  const n = sess.newIds.indexOf(it.id) + 1;
+  v.innerHTML = `<div class="card center">
+    <button class="btn link" onclick="leaveSession()">← 나가기 (나중에 이어서 하기)</button>
+    <div class="k">새 글자 ${n}/${sess.newIds.length}</div>
+    <div class="giant" lang="ja">${it.ch}</div><div class="rom">${it.ro}</div><div class="kor">한글 발음: ${it.ko}</div>
+    ${strokeBox(it.ch)}
+    <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊 듣기</button>
+    <button class="btn ghost" onclick="learnWrite('${it.id}')">✍️ 써 보기</button>
+    <button class="btn big" id="nextBtn" onclick="introDone('${it.id}')">외웠어요 → 연습하기</button>
+    <p class="k">연속 ${LEARN_GOAL}번 맞히면 다음 글자로 넘어가요.</p></div>`;
+  speak(it.ch);
+}
+function introDone(id){
+  if (!sess) return;
+  sess.intro.add(id);
+  const t = ymd();
+  if (!S.items[id]){
+    S.items[id] = { box:0, due:t, c:0, w:0 };
+    if (S.newToday.date !== t) S.newToday = { date:t, count:0 };
+    S.newToday.count++;
+  }
+  sessSave(); nextQ();
+}
+function learnWrite(id){
+  W.pool = "all"; W.it = ITEM_BY_ID[id]; W.strokes = []; W.reveal = false; W.order = false; W.mode = "trace";
+  go("write");
+}
+function showQ(v, it, learn){
+  const k = sess.ls[it.id] || 0;
+  const mode = learn ? ["c2r", "r2c", "listen"][k % 3] : ["c2r", "r2c", "listen"][rnd(0, 2)];
   const opts = makeOptions(it, mode);
-  sess.cur = { id, mode, opts, answered: false };
+  sess.cur = { id: it.id, mode, opts, answered: false, learn };
   const head = mode === "c2r" ? `<div class="giant" lang="ja">${it.ch}</div><h2 class="k" style="font-weight:600">이 글자의 소리는?</h2>`
     : mode === "r2c" ? `<div class="rom big2">${it.ro}</div><div class="kor">${it.ko}</div><h2 class="k" style="font-weight:600">알맞은 글자를 고르세요</h2>`
     : `<button class="speaker" aria-label="소리 다시 듣기" onclick="speak('${it.ch}',true)">🔊</button><h2 class="k" style="font-weight:600">들리는 글자를 고르세요</h2>`;
-  v.innerHTML = `<div class="card center"><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${sess.total}" aria-valuenow="${sess.done}" aria-label="세션 진행"><i style="width:${sess.done / sess.total * 100}%"></i></div>
-    <div class="k">${sess.done}/${sess.total} · 키보드 1~4번으로 선택</div>${head}
+  const label = learn
+    ? `새 글자 ${sess.newIds.indexOf(it.id) + 1}/${sess.newIds.length} · 연속 정답 ${k}/${LEARN_GOAL}`
+    : `${sess.done}/${sess.total}`;
+  v.innerHTML = `<div class="card center">
+    <button class="btn link" onclick="leaveSession()">← 나가기 (나중에 이어서 하기)</button>
+    <div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="${sess.total}" aria-valuenow="${sess.done}" aria-label="세션 진행"><i style="width:${Math.min(100, sess.done / sess.total * 100)}%"></i></div>
+    <div class="k">${label} · 키보드 1~4</div>${head}
     <div class="opts">${opts.map((o, i) => `<button class="opt ${mode === "c2r" ? "" : "ch"}" ${mode === "c2r" ? "" : 'lang="ja"'} onclick="answer(${i})"><span class="key" aria-hidden="true">${i + 1}</span>${o.label}${o.sub ? `<small>${o.sub}</small>` : ""}</button>`).join("")}</div>
     <div id="fb" role="status" aria-live="polite"></div></div>`;
   if (mode === "listen") speak(it.ch);
 }
-function introDone(id){
-  sess.intro.add(id);
-  const t = ymd();
-  S.items[id] = { box:0, due:t, c:0, w:0 };
-  if (S.newToday.date !== t) S.newToday = { date:t, count:0 };
-  S.newToday.count++; sess.newDone++; save();
-  nextQ();
-}
 function makeOptions(it, mode){
   const kind = it.group[1];
-  let pool = ITEMS.filter(x => !x.nosrs && x.script === it.script && x.group[1] === kind && x.ro !== it.ro);
+  const pool = ITEMS.filter(x => !x.nosrs && x.script === it.script && x.group[1] === kind && x.ro !== it.ro);
   const picked = []; const seen = new Set([it.ro]);
   for (const x of shuffle(pool)){ if (!seen.has(x.ro)){ seen.add(x.ro); picked.push(x); } if (picked.length === 3) break; }
   const all = shuffle([it, ...picked]);
   return all.map(x => mode === "c2r" ? { label:x.ro, sub:x.ko, ok:x === it } : { label:x.ch, sub:"", ok:x === it });
 }
+function showFb(ok, msg, it){
+  $("#fb").innerHTML = `<div class="${ok ? "right" : "wrong"}">${msg}</div>
+    <button class="btn" aria-label="소리 듣기" onclick="speak('${it.ch}',true)">🔊 듣기</button>
+    <button class="btn big" id="nextBtn" onclick="nextQ()">다음 (Enter)</button>`;
+  const nb = $("#nextBtn");
+  if (nb){ nb.focus({ preventScroll: true }); try { nb.scrollIntoView({ block: "center" }); } catch (e) {} }
+  if (ok && S.settings.autoNext) sess.timer = setTimeout(nextQ, 1500);
+}
 function answer(i){
+  if (!sess || !sess.cur) return;
   const c = sess.cur; if (c.answered) return; c.answered = true;
   const it = ITEM_BY_ID[c.id], st = S.items[c.id], ok = c.opts[i].ok;
   document.querySelectorAll(".opt").forEach((b, k) => { b.disabled = true; if (c.opts[k].ok) b.classList.add("good"); else if (k === i) b.classList.add("bad"); });
   record(ok); beep(ok);
+  const ans = `<b lang="ja">${it.ch}</b> = ${it.ro} (${it.ko})`;
+  if (c.learn){
+    if (ok){
+      st.c++; sess.ok++; sess.ls[c.id] = (sess.ls[c.id] || 0) + 1;
+      if (sess.ls[c.id] >= LEARN_GOAL){
+        sess.learnQ.shift(); sess.done++; sess.newDone++;
+        sess.first[c.id] = !(sess.lw[c.id] > 0);
+        st.box = 1; st.due = addDays(ymd(), INTERVALS[1]);
+        sessSave(); speak(it.ch);
+        return showFb(true, `✓ 정답! ${ans}<br>🎉 이 글자는 익혔어요!`, it);
+      }
+      sessSave(); speak(it.ch);
+      return showFb(true, `✓ 정답! ${ans}<br>연속 ${sess.ls[c.id]}/${LEARN_GOAL} — 한 번 더!`, it);
+    }
+    sess.ls[c.id] = 0; sess.lw[c.id] = (sess.lw[c.id] || 0) + 1; st.w = (st.w || 0) + 1;
+    sessSave(); speak(it.ch);
+    return showFb(false, `✗ 아쉬워요. 정답: ${ans}<br>다시 연습해 봐요.`, it);
+  }
   sess.queue.shift();
   if (ok){
     st.c++; sess.ok++;
     if (sess.first[c.id] === undefined){ sess.first[c.id] = true; st.box = Math.min(6, st.box + 1); st.due = addDays(ymd(), INTERVALS[st.box]); }
-    sess.done++;
-    save(); speak(it.ch);
-    $("#fb").innerHTML = `<div class="right">✓ 정답! ${it.ch} = ${it.ro}</div>`;
-    setTimeout(nextQ, 1000);
+    sess.done++; sessSave(); speak(it.ch);
+    showFb(true, `✓ 정답! ${ans}`, it);
   } else {
     st.w = (st.w || 0) + 1;
     if (sess.first[c.id] === undefined){ sess.first[c.id] = false; st.box = 0; st.due = ymd(); }
     sess.queue.splice(Math.min(3, sess.queue.length), 0, c.id);
-    save();
-    $("#fb").innerHTML = `<div class="wrong">✗ 아쉬워요. 정답: <b lang="ja">${it.ch}</b> = ${it.ro} (${it.ko})</div><button class="btn" aria-label="소리 듣기" onclick="speak('${it.ch}',true)">🔊 듣기</button> <button class="btn big" id="nextBtn" onclick="nextQ()">다음 (Enter)</button>`;
-    const nb = $("#nextBtn"); if (nb) nb.focus();
-    speak(it.ch);
+    sessSave(); speak(it.ch);
+    showFb(false, `✗ 아쉬워요. 정답: ${ans}`, it);
   }
 }
 function finishSession(v){
   const total = Object.keys(sess.first).length;
   const firstOk = Object.values(sess.first).filter(x => x).length;
   v.innerHTML = `<div class="card center"><div class="giant">🎉</div><h2>오늘 학습 끝!</h2>
-    <p>첫 시도 정답 <b>${firstOk}/${total}</b> · 새 글자 ${sess.newDone}개</p>
+    <p>첫 시도 정답 <b>${firstOk}/${total}</b> · 새로 익힌 글자 ${sess.newDone}개</p>
     <p>🔥 연속 ${streak()}일 ${todayCount() < 10 ? "<br><small>(10문제를 채우면 연속 기록이 올라가요 — 숫자 탭에서 더 풀어 보세요)</small>" : ""}</p>
     <button class="btn big" onclick="go('home')">홈으로</button>
     <button class="btn ghost" onclick="go('num')">숫자 연습하기</button></div>`;
-  sess = null;
+  sess = null; sessSave();
 }
 
 /* ===== 글자표 ===== */
@@ -266,13 +356,19 @@ function viewChart(v){
 }
 
 /* ===== 쓰기 연습 ===== */
-let W = { pool:"all", mode:"trace", it:null, strokes:[], reveal:false, order:false };
+let W = { pool:"hb", mode:"trace", it:null, strokes:[], reveal:false, order:false, rand:false };
 function writePool(){
   if (W.pool === "learned") { const l = ITEMS.filter(i => S.items[i.id]); if (l.length) return l; }
-  if (W.pool === "all") return ITEMS.filter(i => !i.nosrs);
+  if (W.pool === "all" || W.pool === "learned") return ITEMS.filter(i => !i.nosrs);
   return ITEMS.filter(i => i.group === W.pool);
 }
-function writeNext(){ const p = writePool(); W.it = p[rnd(0, p.length - 1)]; W.strokes = []; W.reveal = false; W.order = false; if (tab === "write") viewWrite($("#view")); }
+/* d=+1 다음, -1 이전 (순서대로). 무작위를 켜면 아무 글자나 */
+function writeNext(d = 1){
+  const p = writePool(); const i = W.it ? p.findIndex(x => x.id === W.it.id) : -1;
+  W.it = W.rand ? p[rnd(0, p.length - 1)] : p[((i + d) % p.length + p.length) % p.length];
+  W.strokes = []; W.reveal = false; W.order = false;
+  if (tab === "write") viewWrite($("#view"));
+}
 function viewWrite(v){
   if (!W.it) W.it = writePool()[0];
   const it = W.it;
@@ -287,10 +383,14 @@ function viewWrite(v){
     <div class="rom">${it.ro} <small>${it.ko}</small></div>
     <canvas id="cv" width="320" height="320" role="img" aria-label="손글씨 연습 칸. 손가락이나 마우스로 글자를 써 보세요"></canvas>
     <div class="row2"><button class="btn ghost" onclick="W.strokes=[];drawCv()">지우기</button>
-    <button class="btn ghost" onclick="W.reveal=!W.reveal;drawCv()">정답 ${W.reveal ? "숨기기" : "보기"}</button>
+    <button class="btn ghost" onclick="W.reveal=!W.reveal;viewWrite($('#view'))">정답 ${W.reveal ? "숨기기" : "보기"}</button>
     <button class="btn ghost" onclick="W.order=!W.order;viewWrite($('#view'))">획순 ${W.order ? "숨기기" : "보기"}</button>
     <button class="btn ghost" onclick="speak('${it.ch}',true)">🔊</button>
-    <button class="btn" onclick="writeNext()">다음 글자</button></div>
+    </div>
+    <div class="row2"><button class="btn ghost" aria-label="이전 글자" onclick="writeNext(-1)">◀ 이전</button>
+    <button class="btn" aria-label="다음 글자" onclick="writeNext(1)">다음 ▶</button></div>
+    <label><input type="checkbox" ${W.rand ? "checked" : ""} onchange="W.rand=this.checked"> 무작위로 넘기기</label>
+    ${sess ? `<button class="btn big" onclick="resumeSession()">▶ 학습으로 돌아가기</button>` : ""}
     ${W.order ? strokeBox(it.ch) : ""}
     <p class="k">손가락이나 마우스로 써 보세요. 막히면 '획순 보기'를 눌러 보세요.</p></div>`;
   setupCanvas(); drawCv();
@@ -392,7 +492,8 @@ function viewSet(v){
     <label>하루 새 글자 수 <select onchange="S.settings.newPerDay=+this.value;save()">${[3, 5, 8, 10, 15].map(n => `<option ${s.newPerDay === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     <label><input type="checkbox" ${s.hira ? "checked" : ""} onchange="S.settings.hira=this.checked;save()"> 히라가나 학습</label>
     <label><input type="checkbox" ${s.kata ? "checked" : ""} onchange="S.settings.kata=this.checked;save()"> 가타카나 학습</label>
-    <label><input type="checkbox" ${s.sound ? "checked" : ""} onchange="S.settings.sound=this.checked;save()"> 소리(발음·효과음)</label></div>
+    <label><input type="checkbox" ${s.sound ? "checked" : ""} onchange="S.settings.sound=this.checked;save()"> 소리(발음·효과음)</label>
+    <label><input type="checkbox" ${s.autoNext ? "checked" : ""} onchange="S.settings.autoNext=this.checked;save()"> 정답이면 1.5초 뒤 자동으로 다음 문제 (끄면 직접 누르기)</label></div>
   <div class="card"><h2>매일 복습 알림</h2>
     <p class="k">캘린더에 반복 알림을 추가해요. 알림을 열면 앱 링크로 바로 이동합니다.</p>
     <label>시간 <input type="time" value="${s.remind}" onchange="S.settings.remind=this.value;save()"></label>
@@ -438,7 +539,12 @@ document.addEventListener("keydown", e => {
   }
 });
 
+/* 예기치 못한 오류가 나도 앱이 멈춘 것처럼 보이지 않도록 안내 */
+window.addEventListener("error", () => toast("앗, 문제가 생겼어요. 홈으로 돌아가 다시 시도해 주세요."));
+window.addEventListener("unhandledrejection", () => {});
+
 /* ===== 시작 ===== */
+sessLoad();
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.t));
 render();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
