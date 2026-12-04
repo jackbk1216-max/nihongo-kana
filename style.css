@@ -65,6 +65,18 @@ button,.btn,select,input[type=time]{font-family:inherit}
 .cell.l{background:var(--lv)}.cell.m{background:var(--mst)}.cell.m b::after{content:" ★";font-size:.7rem}
 .cell[aria-pressed="true"]{border-color:var(--pri);box-shadow:0 0 0 2px var(--pri)}
 
+/* 단어 · 채점 결과 · 업데이트 알림 */
+.word{margin:.6rem 0}.wbtn{background:var(--bg);color:var(--ink);border:2px solid var(--line);border-radius:.9rem;padding:.45rem 1rem;min-height:3rem;font-size:1.25rem;cursor:pointer}.wbtn small{font-size:.85rem;color:var(--sub)}
+.result{text-align:left;border-radius:.9rem;padding:.8rem 1rem;margin:.7rem 0;border:2px solid var(--line)}
+.result.pass{background:var(--goodbg);border-color:var(--good)}.result.try{background:var(--badbg);border-color:var(--bad)}
+.result .score{font-size:1.6rem;font-weight:900;margin-bottom:.3rem}.result ul{margin:.2rem 0 .4rem;padding-left:1.2rem}.result li{margin:.15rem 0}
+#upd{position:fixed;left:.8rem;right:.8rem;bottom:5.4rem;z-index:20;background:var(--pri);color:var(--onpri);border:0;border-radius:.9rem;padding:.8rem;font-size:1rem;font-weight:800;min-height:3rem;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#upd[hidden]{display:none}
+button,select,input,label{touch-action:manipulation}
+button{-webkit-user-select:none;user-select:none}
+canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html{overscroll-behavior-y:contain}
+
 /* 획순 */
 .stkbox{width:100%;max-width:17rem;margin:.5rem auto 0;cursor:pointer;background:var(--bg);border:1px solid var(--line);border-radius:.8rem;padding:.4rem;display:block}
 .stkbox:has(svg[viewBox^="0 0 218"]){max-width:26rem}
