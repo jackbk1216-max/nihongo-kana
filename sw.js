@@ -1,4 +1,4 @@
-const CACHE = "kana-v9";
+const CACHE = "kana-v10";
 const FILES = ["./", "index.html", "style.css", "data.js", "travel.js", "travel-ui.js", "words.js", "strokes.js", "hand.js", "app.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {

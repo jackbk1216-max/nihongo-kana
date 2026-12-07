@@ -50,14 +50,15 @@ function practiceHead(q){
   return `<div class="tbig" lang="ja">${q.prompt}</div><p>이 표지는 무슨 뜻일까요?</p>`;
 }
 function viewPractice(v){
-  const q = T.q;
+  const q = T.q, blind = q.kind === "listen" && !jaVoice();   // 소리가 없으면 찍기가 기록되지 않도록 보기도 막는다
   v.innerHTML = `<div class="card center"><button class="btn ghost" onclick="tgo(null,'home')">← 뒤로</button>
     ${practiceHead(q)}
-    <div class="topts">${q.options.map((o, i) => `<button class="btn ghost topt" onclick="answerPractice(${i})">${o}</button>`).join("")}</div>
+    <div class="topts">${q.options.map((o, i) => `<button class="btn ghost topt" ${blind ? "disabled" : ""} onclick="answerPractice(${i})">${o}</button>`).join("")}</div>
     <div id="tfb" aria-live="polite"></div></div>`;
 }
 function answerPractice(i){
   if (!T.q || T.answered) return;
+  if (T.q.kind === "listen" && !jaVoice()) return;
   T.answered = true;
   const q = T.q, ok = i === q.answer;
   record(ok); save(); beep(ok);
@@ -99,7 +100,7 @@ let _showFrom = null;
 function openShow(ja, kana, ko){
   closeShow(); _showFrom = document.activeElement;
   const d = document.createElement("div"); d.id = "show"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "상대에게 보여 주기");
-  const k = kana !== ja ? `<div class="skana" lang="ja">${kana}</div>` : "";
+  const k = kana !== ja && /[一-鿿]/.test(ja) ? `<div class="skana" lang="ja">${kana}</div>` : "";
   d.innerHTML = `<div class="sja" lang="ja">${ja}</div>${k}
     <div class="srow">${jaVoice() ? `<button class="btn" aria-label="소리 듣기" onclick="speak(${JSON.stringify(ja).replace(/"/g, "&quot;")},true)">🔊</button>` : ""}
     <button class="btn ghost" id="sclose">닫기</button></div>`;

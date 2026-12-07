@@ -125,6 +125,7 @@ function beep(ok){
 let tab = "home";
 function go(t){
   if (sess) clearTimeout(sess.timer);      /* 자동 넘김 타이머가 다른 화면을 덮지 않도록 */
+  if (t === "travel") { T.mode = "home"; T.scene = null; T.q = null; }   /* 여행 탭은 늘 장면 목록에서 시작 */
   tab = t; numSess = null; render(); window.scrollTo(0, 0);
   try { $("#view").focus({ preventScroll: true }); } catch (e) {}
 }
