@@ -4,6 +4,8 @@ function tgo(scene, mode){ T.scene = scene; T.mode = mode; viewTravel($("#view")
 
 function viewTravel(v){
   if (T.mode === "cards" && T.scene) return viewTravelCards(v);
+  if ((T.mode === "read" || T.mode === "listen") && T.q) return viewPractice(v);
+  if (T.mode === "kanji") return viewKanji(v);
   viewTravelHome(v);
 }
 
@@ -11,9 +13,9 @@ function viewTravelHome(v){
   v.innerHTML = `<div class="card"><h2>✈️ 여행 상황별 문장</h2>
     <div class="tgrid">${TRAVEL_SCENES.map(s => `<button class="btn tbtn" onclick="tgo('${s.id}','cards')"><span aria-hidden="true">${s.icon}</span>${s.name}</button>`).join("")}</div></div>
     <div class="card"><h2>연습하기</h2>
-    <button class="btn ghost" onclick="toast('준비 중이에요')">🪧 간판 한자 읽기</button>
+    <button class="btn ghost" onclick="startPractice('read')">🪧 간판 한자 읽기</button>
     <button class="btn ghost" onclick="toast('준비 중이에요')">👂 듣고 뜻 고르기</button>
-    <button class="btn ghost" onclick="toast('준비 중이에요')">📖 간판 한자 목록</button></div>`;
+    <button class="btn ghost" onclick="tgo(null,'kanji')">📖 간판 한자 목록</button></div>`;
 }
 
 function viewTravelCards(v){
@@ -29,6 +31,46 @@ function viewTravelCards(v){
       <div>${p.ko}</div><div class="k">${p.pron}</div>
       <div class="row2"><button class="btn ghost" aria-label="소리 듣기" onclick="speak('${p.ja}',true)">🔊 듣기</button>
       <button class="btn" aria-label="상대에게 보여 주기" onclick="tshow('${p.id}')">📣 보여 주기</button></div></div>`).join("")}`;
+}
+
+/* ----- 연습(읽기·듣기 공용). 오답은 SRS에 넣지 않고 record(ok)만 1회 호출 ----- */
+function startPractice(kind){
+  const q = makeChoiceQ(kind);
+  if (!q){ toast("문제를 만들 수 없어요"); tgo(null, "home"); return; }
+  T.q = q; T.answered = false; T.mode = kind; viewTravel($("#view")); window.scrollTo(0, 0);
+}
+function practiceHead(q){
+  return `<div class="tbig" lang="ja">${q.prompt}</div><p>이 표지는 무슨 뜻일까요?</p>`;
+}
+function viewPractice(v){
+  const q = T.q;
+  v.innerHTML = `<div class="card center"><button class="btn ghost" onclick="tgo(null,'home')">← 뒤로</button>
+    ${practiceHead(q)}
+    <div class="topts">${q.options.map((o, i) => `<button class="btn ghost topt" onclick="answerPractice(${i})">${o}</button>`).join("")}</div>
+    <div id="tfb" aria-live="polite"></div></div>`;
+}
+function answerPractice(i){
+  if (!T.q || T.answered) return;
+  T.answered = true;
+  const q = T.q, ok = i === q.answer;
+  record(ok); save(); beep(ok);
+  document.querySelectorAll(".topt").forEach((b, j) => {
+    b.disabled = true;
+    if (j === q.answer) b.classList.add("good"); else if (j === i) b.classList.add("bad");
+    b.textContent = (j === q.answer ? "✓ " : j === i ? "✗ " : "") + q.options[j];
+  });
+  $("#tfb").innerHTML = `<p>${practiceReveal(q)}</p><button class="btn big" onclick="startPractice('${q.kind}')">다음 ▶</button>`;
+}
+function practiceReveal(q){
+  const k = TRAVEL_KANJI.find(x => x.k === q.prompt);
+  return k ? `<b lang="ja">${k.k}</b> · <span lang="ja">${k.kana}</span> · ${k.ko}` : "";
+}
+
+function viewKanji(v){
+  v.innerHTML = `<div class="card"><button class="btn ghost" onclick="tgo(null,'home')">← 뒤로</button>
+    <h2>📖 간판 한자</h2>
+    ${TRAVEL_KANJI.map(x => `<div class="krow"><span class="kk" lang="ja">${x.k}</span><span class="kr" lang="ja">${x.kana}</span><span class="km">${x.ko}</span>
+      <button class="btn ghost kb" aria-label="${x.ko} 소리 듣기" onclick="speak('${x.kana}',true)">🔊</button></div>`).join("")}</div>`;
 }
 
 /* 가격 카드: 잘못된 입력이면 결과 영역을 비우기만 한다(오류 문구 없음) */
