@@ -137,7 +137,7 @@ function navUpdate(){
 function render(){
   navUpdate();
   const v = $("#view");
-  ({ home:viewHome, chart:viewChart, write:viewWrite, num:viewNum, set:viewSet })[tab](v);
+  ({ home:viewHome, chart:viewChart, write:viewWrite, travel:viewTravel, num:viewNum, set:viewSet })[tab](v);
 }
 
 /* ===== 획순 애니메이션 (KanjiVG) ===== */

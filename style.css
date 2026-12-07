@@ -77,6 +77,14 @@ button{-webkit-user-select:none;user-select:none}
 canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html{overscroll-behavior-y:contain}
 
+/* 여행 */
+.tgrid{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.tbtn{flex-direction:column;min-height:5rem;font-size:1.1rem;margin:0}.tbtn span{font-size:1.8rem}
+#pin{width:100%;font-size:1.4rem;padding:.7rem;border:2px solid var(--line);border-radius:.9rem;background:var(--bg);color:var(--ink);text-align:center;margin:.4rem 0}
+#show{position:fixed;inset:0;z-index:50;background:#fff;color:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1rem;padding:1.5rem;text-align:center}
+#show .sja{font-size:clamp(2.2rem,10vw,4rem);font-weight:900;line-height:1.35;word-break:keep-all}#show .skana{font-size:1.2rem;color:#444}
+#show .srow{display:flex;gap:.8rem;margin-top:1rem}#show .btn.ghost{background:#fff;color:#000;border-color:#000}
+.tcard{text-align:center}.tja{font-size:1.7rem;font-weight:800;margin:.2rem 0 .4rem;line-height:1.4}
+
 /* 획순 */
 .stkbox{width:100%;max-width:17rem;margin:.5rem auto 0;cursor:pointer;background:var(--bg);border:1px solid var(--line);border-radius:.8rem;padding:.4rem;display:block}
 .stkbox:has(svg[viewBox^="0 0 218"]){max-width:26rem}
