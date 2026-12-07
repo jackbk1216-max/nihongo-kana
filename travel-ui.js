@@ -14,7 +14,7 @@ function viewTravelHome(v){
     <div class="tgrid">${TRAVEL_SCENES.map(s => `<button class="btn tbtn" onclick="tgo('${s.id}','cards')"><span aria-hidden="true">${s.icon}</span>${s.name}</button>`).join("")}</div></div>
     <div class="card"><h2>연습하기</h2>
     <button class="btn ghost" onclick="startPractice('read')">🪧 간판 한자 읽기</button>
-    <button class="btn ghost" onclick="toast('준비 중이에요')">👂 듣고 뜻 고르기</button>
+    <button class="btn ghost" onclick="startPractice('listen')">👂 듣고 뜻 고르기</button>
     <button class="btn ghost" onclick="tgo(null,'kanji')">📖 간판 한자 목록</button></div>`;
 }
 
@@ -38,8 +38,15 @@ function startPractice(kind){
   const q = makeChoiceQ(kind);
   if (!q){ toast("문제를 만들 수 없어요"); tgo(null, "home"); return; }
   T.q = q; T.answered = false; T.mode = kind; viewTravel($("#view")); window.scrollTo(0, 0);
+  if (kind === "listen" && jaVoice()) speak(q.say, true);   // 시작하면 한 번 들려 준다(소리가 안 나도 다시 듣기 버튼이 있다)
 }
 function practiceHead(q){
+  if (q.kind === "listen"){
+    const no = !jaVoice();
+    return `${no ? `<p class="k">이 기기에는 일본어 소리가 없어요. 설정에서 확인해 주세요.</p>` : ""}
+      <button class="btn big" id="tplay" ${no ? "disabled" : ""} aria-label="다시 듣기" onclick="speak(T.q.say,true)">🔊 다시 듣기</button>
+      <p>무슨 뜻일까요?</p>`;
+  }
   return `<div class="tbig" lang="ja">${q.prompt}</div><p>이 표지는 무슨 뜻일까요?</p>`;
 }
 function viewPractice(v){
@@ -62,6 +69,10 @@ function answerPractice(i){
   $("#tfb").innerHTML = `<p>${practiceReveal(q)}</p><button class="btn big" onclick="startPractice('${q.kind}')">다음 ▶</button>`;
 }
 function practiceReveal(q){
+  if (q.kind === "listen"){
+    const p = TRAVEL_SCENES.flatMap(s => s.phrases).find(x => x.ja === q.say);
+    return p ? `<b lang="ja">${p.ja}</b><br>${p.pron}` : "";
+  }
   const k = TRAVEL_KANJI.find(x => x.k === q.prompt);
   return k ? `<b lang="ja">${k.k}</b> · <span lang="ja">${k.kana}</span> · ${k.ko}` : "";
 }
